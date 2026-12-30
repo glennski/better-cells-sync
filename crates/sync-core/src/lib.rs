@@ -4,6 +4,7 @@ mod actor;
 mod code;
 mod engine;
 mod exec;
+pub mod local;
 pub mod names;
 mod provider;
 mod reconcile;

@@ -12,6 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use cells_client::{BlockHasher, NodeKind, RelPath, RemoteNode, UploadSource};
 use futures::StreamExt;
+use sync_core::local::{join, locate, plain, relative, spelled};
 use sync_core::names::{TEMP_DIR, is_ignored, to_nfc};
 use sync_core::{
     Availability, ContentFetcher, Error, ErrorCode, LocalEvent, LocalNode, LocalProvider,
@@ -80,54 +81,6 @@ fn prepare_root(ws: &WorkspaceConfig) -> Result<PathBuf> {
     Ok(root)
 }
 
-fn join(root: &Path, path: &RelPath) -> PathBuf {
-    let mut full = root.to_path_buf();
-    path.segments().for_each(|s| full.push(s));
-    full
-}
-
-/// The entry that `path` names, also if its name on disk is not in NFC. `None` = not there.
-fn locate(root: &Path, path: &RelPath) -> Result<Option<(PathBuf, fs::Metadata)>> {
-    let mut full = root.to_path_buf();
-    let mut found = None;
-    for segment in path.segments() {
-        // Rule 1: behind a link nothing is known, which is not the same as "not there".
-        if found
-            .as_ref()
-            .is_some_and(|m: &fs::Metadata| m.is_symlink())
-        {
-            return Err(Error::new(
-                ErrorCode::NameNotSupported,
-                "path leads through a link",
-            ));
-        }
-        let direct = full.join(segment);
-        let metadata = match fs::symlink_metadata(&direct) {
-            Ok(metadata) => {
-                full = direct;
-                metadata
-            }
-            Err(e)
-                if e.kind() == io::ErrorKind::NotFound
-                    || e.kind() == io::ErrorKind::NotADirectory =>
-            {
-                let other = match fs::read_dir(&full) {
-                    Ok(entries) => entries
-                        .flatten()
-                        .find(|e| to_nfc(&e.file_name().to_string_lossy()) == segment),
-                    Err(_) => None,
-                };
-                let Some(other) = other else { return Ok(None) };
-                full = other.path();
-                fs::symlink_metadata(&full)?
-            }
-            Err(e) => return Err(e.into()),
-        };
-        found = Some(metadata);
-    }
-    Ok(found.map(|metadata| (full, metadata)))
-}
-
 fn file_id(path: &Path) -> u64 {
     #[cfg(windows)]
     let id = file_id::get_low_res_file_id(path);
@@ -171,21 +124,6 @@ fn node(path: RelPath, full: &Path, metadata: &fs::Metadata) -> LocalNode {
     }
 }
 
-/// The spelling on disk, relative to the root.
-fn spelled(root: &Path, full: &Path, requested: &RelPath) -> RelPath {
-    fs::canonicalize(full)
-        .ok()
-        .and_then(|real| {
-            let rest = real.strip_prefix(root).ok()?;
-            let parts: Vec<String> = rest
-                .components()
-                .map(|c| to_nfc(&c.as_os_str().to_string_lossy()))
-                .collect();
-            RelPath::new(parts.join("/")).ok()
-        })
-        .unwrap_or_else(|| requested.clone())
-}
-
 fn stat_sync(root: &Path, path: &RelPath) -> Result<Option<LocalNode>> {
     let Some((full, metadata)) = locate(root, path)? else {
         return Ok(None);
@@ -212,14 +150,7 @@ fn scan_sync(root: &Path) -> Result<Vec<LocalNode>> {
         if entry.path_is_symlink() {
             continue;
         }
-        let Ok(rest) = entry.path().strip_prefix(root) else {
-            continue;
-        };
-        let parts: Vec<String> = rest
-            .components()
-            .map(|c| to_nfc(&c.as_os_str().to_string_lossy()))
-            .collect();
-        let Ok(path) = RelPath::new(parts.join("/")) else {
+        let Some(path) = relative(root, entry.path()) else {
             continue;
         };
         let metadata = fs::symlink_metadata(entry.path())
@@ -248,15 +179,6 @@ fn expect_version(full: &Path, expected: Option<&LocalVersion>) -> Result<()> {
         Ok(())
     } else {
         Err(Error::LocalChanged)
-    }
-}
-
-/// The recycle bin of Windows does not take the `\\?\` form.
-fn plain(path: &Path) -> PathBuf {
-    let text = path.to_string_lossy();
-    match text.strip_prefix(r"\\?\") {
-        Some(rest) if rest.len() < 250 && !rest.starts_with("UNC\\") => PathBuf::from(rest),
-        _ => path.to_path_buf(),
     }
 }
 

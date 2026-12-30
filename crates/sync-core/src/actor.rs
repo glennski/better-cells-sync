@@ -320,9 +320,10 @@ impl Actor {
             counter: None,
             stale: self.stale.clone(),
         });
-        let synced_before = self.log(self.shared.store.file_totals(self.row.id).await);
         // Unknown counts as synchronized: then a wrong folder is refused rather than adopted.
-        let initialized = synced_before.is_none_or(|(files, _)| files > 0);
+        let initialized = self
+            .log(self.shared.store.has_nodes(self.row.id).await)
+            .unwrap_or(true);
         let config = WorkspaceConfig {
             initialized,
             ..config(&self.row)

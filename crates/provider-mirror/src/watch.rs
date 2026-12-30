@@ -3,24 +3,15 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use cells_client::RelPath;
 use notify::event::{EventKind, ModifyKind, RenameMode};
 use notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
-use sync_core::names::{TEMP_DIR, to_nfc};
+use sync_core::local::relative;
+use sync_core::names::TEMP_DIR;
 use sync_core::{Error, ErrorCode, LocalEvent, Result};
 use tokio::sync::mpsc;
 
 pub type Watcher = Debouncer<RecommendedWatcher, RecommendedCache>;
-
-fn relative(root: &Path, path: &Path) -> Option<RelPath> {
-    let rest = path.strip_prefix(root).ok()?;
-    let parts: Vec<String> = rest
-        .components()
-        .map(|c| to_nfc(&c.as_os_str().to_string_lossy()))
-        .collect();
-    RelPath::new(parts.join("/")).ok()
-}
 
 /// What one notification means. `is_dir` tells what is at a path now.
 pub(crate) fn translate(

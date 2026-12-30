@@ -621,6 +621,18 @@ impl Store {
         .await
     }
 
+    /// Whether anything of this workspace was ever synchronized, folders included.
+    pub async fn has_nodes(&self, ws: WorkspaceId) -> Result<bool> {
+        self.call(move |c| {
+            c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM node WHERE workspace_id = ?1)",
+                [ws.0],
+                |r| r.get(0),
+            )
+        })
+        .await
+    }
+
     pub async fn clear_nodes(&self, ws: WorkspaceId) -> Result<()> {
         self.call(move |c| c.execute("DELETE FROM node WHERE workspace_id = ?1", [ws.0]))
             .await?;
