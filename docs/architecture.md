@@ -91,9 +91,13 @@ The engine drives every platform through this trait. All paths are relative to t
 ```rust
 #[async_trait]
 pub trait LocalProvider: Send + Sync {
-    /// Make the workspace visible and start reporting changes. Idempotent.
-    async fn attach(&self, ws: &WorkspaceConfig, events: mpsc::Sender<LocalEvent>) -> Result<()>;
+    /// Make the workspace visible and start reporting changes. Idempotent. `fetch` gives content
+    /// of the server to providers that load it on demand.
+    async fn attach(&self, ws: &WorkspaceConfig, events: mpsc::Sender<LocalEvent>,
+                    fetch: Arc<dyn ContentFetcher>) -> Result<()>;
     async fn detach(&self, ws: WorkspaceId) -> Result<()>;
+    /// Remove what the provider created. Works without attach.
+    async fn remove_workspace(&self, ws: &WorkspaceConfig) -> Result<()>;
 
     /// Current local state. None = nothing there.
     async fn stat(&self, ws: WorkspaceId, path: &RelPath) -> Result<Option<LocalNode>>;
@@ -102,12 +106,15 @@ pub trait LocalProvider: Send + Sync {
 
     async fn create_folder(&self, ws: WorkspaceId, node: &RemoteNode) -> Result<()>;
     /// Stream: create or refresh the placeholder. Mirror: download, verify, swap in atomically.
-    /// Err(LocalChanged) when the local file no longer matches `expected`.
+    /// Creates missing parent folders. Err(LocalChanged) when the local file is not `expected`.
     async fn apply_remote_file(&self, ws: WorkspaceId, node: &RemoteNode, expected: Option<&LocalVersion>,
                                fetch: &dyn ContentFetcher) -> Result<LocalNode>;
     async fn rename(&self, ws: WorkspaceId, from: &RelPath, to: &RelPath) -> Result<()>;
+    /// A file that is `expected`, or a folder that holds nothing but ignored files.
     /// Err(LocalChanged) when the entry holds changes that were never uploaded.
     async fn remove(&self, ws: WorkspaceId, path: &RelPath, expected: Option<&LocalVersion>) -> Result<()>;
+    /// Delete although never uploaded, because the user chose the server version. Uses the trash.
+    async fn discard(&self, ws: WorkspaceId, path: &RelPath, expected: &LocalVersion) -> Result<()>;
     /// Record that the local file now equals `node` (after an upload).
     async fn mark_synced(&self, ws: WorkspaceId, path: &RelPath, node: &RemoteNode, version: &LocalVersion) -> Result<()>;
     /// Open for upload. Err(FileInUse) if another program is writing.
@@ -193,7 +200,7 @@ or the listing) and decides. The decision is a pure function without I/O:
 fn decide(base: Option<&Base>, local: Option<&LocalNode>, remote: Option<&RemoteNode>, readonly: bool) -> Decision
 ```
 
-`changed` means: *remote* - the hash differs from `base.hash` (size, if a hash is unknown); *local* - `dirty`, or
+`changed` means: *remote* - the hash differs from `base.hash` (size and server time, if a hash is unknown); *local* - `dirty`, or
 `LocalVersion` differs from the base **and** the recomputed block hash differs. A different mtime alone only refreshes
 the stored version.
 

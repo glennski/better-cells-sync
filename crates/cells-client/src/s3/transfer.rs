@@ -77,6 +77,11 @@ impl UploadSource {
         })
     }
 
+    /// Reads the content from `offset`. Blocks.
+    pub fn reader(&self, offset: u64) -> std::io::Result<Box<dyn Read + Send>> {
+        (self.open)(offset)
+    }
+
     pub fn with_hash(mut self, hash: BlockHash) -> Self {
         self.hash = Some(hash);
         self
