@@ -30,6 +30,7 @@ ts-rs = "12"
 sync-core = { version = "0.1.0", path = "../../../crates/sync-core", features = ["ts"] }
 cells-client = { version = "0.1.0", path = "../../../crates/cells-client" }
 provider-mirror = { version = "0.1.0", path = "../../../crates/provider-mirror" }
+fs4 = "1.1.1"
 
 [target.'cfg(windows)'.dependencies]
 provider-windows = { version = "0.1.0", path = "../../../crates/provider-windows" }

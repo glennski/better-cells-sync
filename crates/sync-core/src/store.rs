@@ -632,6 +632,31 @@ impl Store {
         .await
     }
 
+    /// Entries whose name contains `text`. Upper and lower case match for ASCII letters only.
+    pub async fn find(&self, ws: WorkspaceId, text: &str, limit: usize) -> Result<Vec<BaseNode>> {
+        let needle = text.to_lowercase();
+        let escaped = text
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        self.call(move |c| {
+            let mut statement = c.prepare(
+                "SELECT * FROM node WHERE workspace_id = ?1 AND path LIKE ?2 ESCAPE '\\'
+                 ORDER BY path",
+            )?;
+            statement
+                .query_map(params![ws.0, format!("%{escaped}%")], base_node)?
+                .filter(|n| {
+                    n.as_ref().map_or(true, |n| {
+                        n.path.file_name().to_lowercase().contains(&needle)
+                    })
+                })
+                .take(limit)
+                .collect()
+        })
+        .await
+    }
+
     /// Whether anything of this workspace was ever synchronized, folders included.
     pub async fn has_nodes(&self, ws: WorkspaceId) -> Result<bool> {
         self.call(move |c| {

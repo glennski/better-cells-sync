@@ -29,6 +29,8 @@ use crate::status::{
 };
 use crate::store::{Account, Lifecycle, Store, WorkspaceRow};
 
+const SEARCH_LIMIT: usize = 50;
+
 #[derive(Clone)]
 pub struct Providers {
     /// `None` where the system has no cloud file interface.
@@ -123,6 +125,7 @@ pub struct SearchHit {
     pub kind: NodeKind,
     pub size: u64,
     pub mtime: i64,
+    pub availability: Availability,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -299,6 +302,8 @@ impl Engine {
         for row in self.store().workspaces().await? {
             self.start_actor(row).await;
         }
+        // So that the first question is answered with what is there, not with "signed out".
+        self.0.status.send_replace(self.snapshot().await?);
         self.spawn(self.clone().publish_loop());
         self.spawn(self.clone().usage_loop());
         Ok(())
@@ -1135,34 +1140,85 @@ impl Engine {
         Ok(result)
     }
 
+    /// Files and folders on the server.
     pub async fn search(
         &self,
         text: &str,
         workspace: Option<WorkspaceId>,
     ) -> Result<Vec<SearchHit>> {
-        let rows: Vec<WorkspaceRow> = self
-            .store()
-            .workspaces()
-            .await?
-            .into_iter()
-            .filter(|r| workspace.is_none_or(|id| r.id == id))
-            .collect();
+        let rows = self.searched(workspace).await?;
         let slugs: Vec<String> = rows.iter().map(|r| r.slug.clone()).collect();
-        let found = self.0.shared.remote()?.search(text, &slugs, 50).await?;
-        Ok(found
-            .into_iter()
-            .filter(|n| !is_ignored(&n.path.rel))
-            .filter_map(|n| {
-                let id = rows.iter().find(|r| r.slug == n.path.slug)?.id;
-                Some(SearchHit {
-                    workspace_id: id,
-                    path: n.path.rel,
-                    kind: n.kind,
-                    size: n.size,
-                    mtime: n.mtime,
-                })
-            })
-            .collect())
+        let found = self
+            .0
+            .shared
+            .remote()?
+            .search(text, &slugs, SEARCH_LIMIT as u32)
+            .await?;
+        let mut hits = Vec::new();
+        for node in found {
+            let Some(row) = rows.iter().find(|r| r.slug == node.path.slug) else {
+                continue;
+            };
+            if !is_ignored(&node.path.rel) {
+                let hit = self.hit(row, node.path.rel, node.kind, node.size, node.mtime);
+                hits.push(hit.await);
+            }
+        }
+        Ok(hits)
+    }
+
+    /// What was synchronized before and matches by name. Answers without the server.
+    pub async fn search_local(
+        &self,
+        text: &str,
+        workspace: Option<WorkspaceId>,
+    ) -> Result<Vec<SearchHit>> {
+        let mut hits = Vec::new();
+        for row in self.searched(workspace).await? {
+            let limit = SEARCH_LIMIT - hits.len();
+            for node in self.store().find(row.id, text, limit).await? {
+                let hit = self.hit(&row, node.path, node.kind, node.size, node.remote_mtime);
+                hits.push(hit.await);
+            }
+            if hits.len() >= SEARCH_LIMIT {
+                break;
+            }
+        }
+        Ok(hits)
+    }
+
+    async fn searched(&self, workspace: Option<WorkspaceId>) -> Result<Vec<WorkspaceRow>> {
+        let mut rows = self.store().workspaces().await?;
+        rows.retain(|r| workspace.is_none_or(|id| r.id == id));
+        Ok(rows)
+    }
+
+    async fn hit(
+        &self,
+        row: &WorkspaceRow,
+        path: RelPath,
+        kind: NodeKind,
+        size: u64,
+        mtime: i64,
+    ) -> SearchHit {
+        // Unknown is shown like not there: opening it loads it.
+        let availability = match self.provider(row.mode) {
+            Ok(provider) => provider
+                .stat(row.id, &path)
+                .await
+                .ok()
+                .flatten()
+                .map_or(Availability::OnlineOnly, |n| n.availability),
+            Err(_) => Availability::OnlineOnly,
+        };
+        SearchHit {
+            workspace_id: row.id,
+            path,
+            kind,
+            size,
+            mtime,
+            availability,
+        }
     }
 
     pub async fn retry_operation(&self, op_id: i64) -> Result<()> {

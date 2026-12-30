@@ -12,14 +12,14 @@ use sync_core::{
     Settings, SignInError, StatusSnapshot, TargetCheck, WorkspaceId,
 };
 use tauri::ipc::Invoke;
-use tauri::{AppHandle, Manager, State, Wry};
+use tauri::{AppHandle, Emitter, Manager, State, Wry};
 use tauri_plugin_opener::OpenerExt;
 use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 
 use crate::tray::{self, TrayLabels};
 use crate::update::UpdateState;
-use crate::{AppState, apply_settings, lock};
+use crate::{AppState, apply_settings, lock, show_main};
 
 /// The only error the UI sees.
 #[derive(Debug, Serialize, TS)]
@@ -377,6 +377,42 @@ async fn search(
 }
 
 #[tauri::command]
+async fn search_local(
+    state: State<'_, AppState>,
+    text: String,
+    workspace: Option<WorkspaceId>,
+) -> Reply<Vec<SearchHit>> {
+    Ok(state.engine.search_local(&text, workspace).await?)
+}
+
+/// Free bytes where `path` is or will be.
+#[tauri::command]
+async fn available_space(path: String) -> Reply<u64> {
+    let path = folder(path)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let existing = path.ancestors().find(|p| p.exists());
+        existing.and_then(|p| fs4::available_space(p).ok())
+    })
+    .await
+    .ok()
+    .flatten()
+    .ok_or_else(|| ErrorCode::LocalRootMissing.into())
+}
+
+/// The name the local version of a conflict gets when both are kept, if it is still free.
+#[tauri::command]
+fn conflict_copy_name(name: String) -> String {
+    names::conflict_copy_name(&name, &names::device_name(), |_| false)
+}
+
+/// From the tray popover: shows the main window on one of its views.
+#[tauri::command]
+fn show_main_window(app: AppHandle, view: String) {
+    show_main(&app);
+    let _ = app.emit_to("main", "navigate", view);
+}
+
+#[tauri::command]
 async fn retry_operation(state: State<'_, AppState>, op_id: i64) -> Reply<()> {
     Ok(state.engine.retry_operation(op_id).await?)
 }
@@ -403,7 +439,10 @@ async fn save_settings(
     settings: Settings,
 ) -> Reply<()> {
     state.engine.save_settings(settings).await?;
-    apply_settings(&app, &state.engine.settings().await?);
+    let saved = state.engine.settings().await?;
+    apply_settings(&app, &saved);
+    // Both windows draw themselves in the chosen language and appearance.
+    let _ = app.emit("settings", saved);
     Ok(())
 }
 
@@ -464,6 +503,10 @@ pub fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
         open_file,
         open_web,
         search,
+        search_local,
+        available_space,
+        conflict_copy_name,
+        show_main_window,
         retry_operation,
         resolve_conflict,
         get_settings,
