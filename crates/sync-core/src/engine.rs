@@ -169,6 +169,41 @@ fn is_empty_or_missing(path: &Path) -> Result<bool> {
     }
 }
 
+/// File system calls of commands, off the threads of the runtime.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(Error::internal)?
+}
+
+/// Whether files can be created in the folder, or in the closest parent that is there.
+fn is_writable(path: &Path) -> bool {
+    let Some(folder) = path.ancestors().find(|p| p.exists()) else {
+        return false;
+    };
+    let probe = folder.join(format!(".better-cells-probe-{}", std::process::id()));
+    match std::fs::File::create_new(&probe) {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(e) => e.kind() == std::io::ErrorKind::AlreadyExists,
+    }
+}
+
+/// A folder below `root` for a workspace that holds nothing and belongs to no other one.
+async fn free_folder(root: PathBuf, label: String, taken: Vec<PathBuf>) -> Result<PathBuf> {
+    blocking(move || {
+        let name = names::workspace_folder_name(&label, |name| {
+            let candidate = root.join(name);
+            taken.iter().any(|t| overlaps(&candidate, t))
+                || !is_empty_or_missing(&candidate).unwrap_or(false)
+        });
+        Ok(root.join(name))
+    })
+    .await
+}
+
 impl Engine {
     /// Opens the state and starts synchronizing. Works without a network.
     pub async fn start(db: PathBuf, providers: Providers) -> Result<Engine> {
@@ -618,16 +653,9 @@ impl Engine {
                 failed.push((id, ErrorCode::WorkspaceForbidden));
                 continue;
             };
-            let taken: Vec<String> = rows
-                .iter()
-                .filter_map(|r| Path::new(&r.local_root).file_name())
-                .map(|n| n.to_string_lossy().to_lowercase())
-                .collect();
+            let taken = rows.iter().map(|r| PathBuf::from(&r.local_root)).collect();
             // A folder with foreign content would be uploaded: another name is used.
-            let folder = names::workspace_folder_name(&ws.label, |name| {
-                taken.contains(&name.to_lowercase())
-                    || !is_empty_or_missing(&root.join(name)).unwrap_or(false)
-            });
+            let folder = free_folder(root.clone(), ws.label.clone(), taken).await?;
             let row = WorkspaceRow {
                 id: WorkspaceId(0),
                 account_id: account.id.clone(),
@@ -635,7 +663,7 @@ impl Engine {
                 slug: ws.slug.clone(),
                 label: ws.label.clone(),
                 mode: Mode::Stream,
-                local_root: root.join(folder).to_string_lossy().into_owned(),
+                local_root: folder.to_string_lossy().into_owned(),
                 paused: false,
                 readonly: ws.readonly,
                 lifecycle: Lifecycle::Active,
@@ -845,15 +873,21 @@ impl Engine {
             || taken
                 .iter()
                 .any(|w| w.id != id && overlaps(path, Path::new(&w.local_root)))
-            || (path.exists() && !path.is_dir())
         {
             return Ok(TargetCheck::Invalid);
         }
-        Ok(if is_empty_or_missing(path)? {
-            TargetCheck::Ok
-        } else {
-            TargetCheck::NotEmpty
+        let path = path.to_path_buf();
+        blocking(move || {
+            if (path.exists() && !path.is_dir()) || !is_writable(&path) {
+                return Ok(TargetCheck::Invalid);
+            }
+            Ok(if is_empty_or_missing(&path)? {
+                TargetCheck::Ok
+            } else {
+                TargetCheck::NotEmpty
+            })
         })
+        .await
     }
 
     /// Switches between stream and mirror. `path` is the folder of a mirror; a non-empty one
@@ -875,20 +909,19 @@ impl Engine {
                 if self.check_mirror_target(id, &path).await? == TargetCheck::Invalid {
                     return Err(invalid_target());
                 }
-                std::fs::create_dir_all(&path)?;
+                tokio::fs::create_dir_all(&path).await?;
                 path
             }
             Mode::Stream => {
                 self.provider(Mode::Stream)?;
                 let root = PathBuf::from(self.store().settings().await?.stream_root);
                 let rows = self.store().workspaces().await?;
-                let folder = names::workspace_folder_name(&row.label, |name| {
-                    let candidate = root.join(name);
-                    rows.iter()
-                        .any(|r| r.id != id && overlaps(&candidate, Path::new(&r.local_root)))
-                        || !is_empty_or_missing(&candidate).unwrap_or(false)
-                });
-                root.join(folder)
+                let taken = rows
+                    .iter()
+                    .filter(|r| r.id != id)
+                    .map(|r| PathBuf::from(&r.local_root))
+                    .collect();
+                free_folder(root, row.label.clone(), taken).await?
             }
         };
         if !self.pending_of(&row).await?.is_empty() {
@@ -1006,15 +1039,17 @@ impl Engine {
             .iter()
             .filter(|r| r.mode == Mode::Mirror)
             .any(|r| overlaps(&root, Path::new(&r.local_root)));
-        if !root.is_absolute()
-            || root.parent().is_none()
-            || overlaps(&root, &old)
-            || overlaps_any
-            || !is_empty_or_missing(&root)?
-        {
+        if !root.is_absolute() || root.parent().is_none() || overlaps(&root, &old) || overlaps_any {
             return Err(invalid_target());
         }
-        std::fs::create_dir_all(&root)?;
+        let target = root.clone();
+        blocking(move || {
+            if !is_empty_or_missing(&target)? || !is_writable(&target) {
+                return Err(invalid_target());
+            }
+            Ok(std::fs::create_dir_all(&target)?)
+        })
+        .await?;
         let streams: Vec<WorkspaceRow> = rows
             .into_iter()
             .filter(|r| r.mode == Mode::Stream)

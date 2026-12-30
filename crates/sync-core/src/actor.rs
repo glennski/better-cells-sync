@@ -134,6 +134,7 @@ pub fn config(row: &WorkspaceRow) -> WorkspaceConfig {
         mode: row.mode,
         local_root: row.local_root.clone().into(),
         readonly: row.readonly,
+        initialized: false,
     }
 }
 
@@ -319,9 +320,16 @@ impl Actor {
             counter: None,
             stale: self.stale.clone(),
         });
+        let synced_before = self.log(self.shared.store.file_totals(self.row.id).await);
+        // Unknown counts as synchronized: then a wrong folder is refused rather than adopted.
+        let initialized = synced_before.is_none_or(|(files, _)| files > 0);
+        let config = WorkspaceConfig {
+            initialized,
+            ..config(&self.row)
+        };
         let result = self
             .provider
-            .attach(&config(&self.row), self.local_events.clone(), fetch)
+            .attach(&config, self.local_events.clone(), fetch)
             .await;
         match result {
             Ok(()) => {

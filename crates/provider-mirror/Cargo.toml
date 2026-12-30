@@ -9,3 +9,22 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+async-trait.workspace = true
+bytes.workspace = true
+cells-client = { version = "0.1.0", path = "../cells-client" }
+file-id = "0.2.3"
+fs4 = "1.1.1"
+futures.workspace = true
+notify = "9.0.1"
+notify-debouncer-full = "0.8.0"
+serde.workspace = true
+serde_json.workspace = true
+sync-core = { version = "0.1.0", path = "../sync-core" }
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+trash = "5.4.2"
+walkdir = "3.1.1"
+
+[dev-dependencies]
+tempfile = "3.27.0"

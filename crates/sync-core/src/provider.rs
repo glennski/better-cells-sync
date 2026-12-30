@@ -53,6 +53,8 @@ pub struct WorkspaceConfig {
     /// The folder of this workspace. In stream mode its parent is the common sync root.
     pub local_root: PathBuf,
     pub readonly: bool,
+    /// Something was synchronized before: a folder without our marker is then the wrong one.
+    pub initialized: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
