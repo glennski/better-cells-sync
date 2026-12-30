@@ -1,3 +1,7 @@
 {
-  "app.name": "Better Cells"
+  "app.name": "Better Cells",
+  "tray.open": "Open Better Cells",
+  "tray.pause": "Pause synchronization",
+  "tray.resume": "Resume synchronization",
+  "tray.quit": "Quit"
 }

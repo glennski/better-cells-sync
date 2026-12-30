@@ -12,7 +12,28 @@
   },
   "app": {
     "windows": [
-      { "label": "main", "title": "Better Cells", "width": 1080, "height": 760, "minWidth": 880, "minHeight": 600 }
+      {
+        "label": "main",
+        "title": "Better Cells",
+        "width": 1080,
+        "height": 760,
+        "minWidth": 880,
+        "minHeight": 600,
+        "visible": false
+      },
+      {
+        "label": "tray",
+        "title": "Better Cells",
+        "width": 376,
+        "height": 560,
+        "visible": false,
+        "decorations": false,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "skipTaskbar": true,
+        "alwaysOnTop": true
+      }
     ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"

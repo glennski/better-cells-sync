@@ -1,5 +1,10 @@
 {
   "identifier": "default",
   "windows": ["main", "tray"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "core:window:allow-hide",
+    "dialog:allow-open",
+    "notification:default"
+  ]
 }
