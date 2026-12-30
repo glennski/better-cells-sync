@@ -25,6 +25,8 @@ jobs:
         working-directory: apps/desktop/ui
       - run: npm run build
         working-directory: apps/desktop/ui
+      - run: npm test
+        working-directory: apps/desktop/ui
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --no-run
