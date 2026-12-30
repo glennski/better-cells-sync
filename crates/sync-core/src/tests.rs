@@ -434,7 +434,7 @@ async fn a_failing_scan_deletes_nothing() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_interrupted_change_is_finished_at_the_next_start() {
+async fn a_failed_switch_is_rolled_back_and_a_failed_removal_finished() {
     for switching in [true, false] {
         let s = setup().await;
         s.disk.write(s.ws, "a", "x");
@@ -456,7 +456,7 @@ async fn an_interrupted_change_is_finished_at_the_next_start() {
         tokio::time::sleep(Duration::from_secs(30)).await;
         let workspaces = engine.status().borrow().workspaces.clone();
         match switching {
-            true => assert_eq!(workspaces[0].mode, Mode::Mirror),
+            true => assert_eq!(workspaces[0].mode, Mode::Stream),
             false => assert!(workspaces.is_empty()),
         }
         assert_eq!(server(&s.remote), map(&[("a", "x")]));

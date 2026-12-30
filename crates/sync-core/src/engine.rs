@@ -1009,7 +1009,13 @@ impl Engine {
                         .value(&format!("switch:{}", id.0))
                         .await?
                         .and_then(|json| serde_json::from_str::<SwitchPlan>(&json).ok());
-                    match plan.filter(|p| !p.mirror && row.mode == Mode::Stream) {
+                    let stream_root = PathBuf::from(self.store().settings().await?.stream_root);
+                    let moving = plan.filter(|p| {
+                        !p.mirror
+                            && row.mode == Mode::Stream
+                            && Path::new(&p.root).parent() == Some(stream_root.as_path())
+                    });
+                    match moving {
                         Some(plan) => {
                             let mode = if plan.mirror {
                                 Mode::Mirror
@@ -1082,7 +1088,16 @@ impl Engine {
                 .map(PathBuf::from)
                 .unwrap_or_default();
             let target = root.join(folder);
-            moved.push((self.leave(row, Mode::Stream, &target, true).await?, target));
+            match self.leave(row, Mode::Stream, &target, true).await {
+                Ok(row) => moved.push((row, target)),
+                Err(e) => {
+                    for (row, _) in moved {
+                        let old = PathBuf::from(&row.local_root);
+                        self.arrive(row, Mode::Stream, old).await?;
+                    }
+                    return Err(e);
+                }
+            }
         }
         let settings = Settings {
             stream_root: root.to_string_lossy().into_owned(),
