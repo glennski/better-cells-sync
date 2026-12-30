@@ -76,7 +76,8 @@ impl CellsClient {
 pub struct RemoteNode {
     pub uuid: String, pub path: RemotePath, pub kind: NodeKind,   // File | Folder
     pub size: u64, pub mtime: i64,
-    pub hash: Option<BlockHash>,                                  // None = unknown or temporary
+    pub hash: Option<BlockHash>,                                  // None = no block hash known
+    pub pending: bool,                                            // still indexed: exists, do not store
     pub readonly: bool,
 }
 ```

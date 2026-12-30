@@ -9,3 +9,44 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+async-trait = { workspace = true }
+aws-credential-types = "1.4.0"
+aws-sigv4 = "1.8.0"
+aws-smithy-runtime-api = "1.23.1"
+base64 = "0.23.1"
+bytes = { workspace = true }
+futures = { workspace = true }
+http = "1.6.0"
+hyper-rustls = { version = "0.27", default-features = false, features = ["ring", "http2", "tls12"] }
+hyper-util = "0.1.23"
+keyring = "4.2.0"
+md-5 = "0.11.0"
+prost = "0.14"
+quick-xml = { version = "0.43.0", features = ["serialize"] }
+rand = "0.10.5"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-platform-verifier = "0.7"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.11.3"
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+tokio-util = { workspace = true }
+tonic = "0.14"
+tonic-prost = "0.14"
+tower = "0.5.3"
+tower-service = "0.3.3"
+tracing = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+
+[build-dependencies]
+protox = "0.10.0"
+tonic-prost-build = "0.14"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { workspace = true, features = ["test-util", "rt-multi-thread", "macros", "io-util"] }
+wiremock = "0.6.5"

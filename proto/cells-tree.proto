@@ -1,0 +1,49 @@
+// Subset of the Pydio Cells tree protocol, see docs/cells-protocol.md section 5.
+// Field numbers are part of the wire format; do not change them.
+syntax = "proto3";
+package tree;
+
+service NodeProvider {
+  rpc ReadNode(ReadNodeRequest) returns (ReadNodeResponse);
+  rpc ListNodes(ListNodesRequest) returns (stream ListNodesResponse);
+}
+service NodeReceiver {
+  rpc CreateNode(CreateNodeRequest) returns (CreateNodeResponse);
+  rpc UpdateNode(UpdateNodeRequest) returns (UpdateNodeResponse);
+}
+service NodeChangesStreamer {
+  rpc StreamChanges(StreamChangesRequest) returns (stream NodeChangeEvent);
+}
+
+enum NodeType { UNKNOWN = 0; LEAF = 1; COLLECTION = 2; }
+
+message Node {
+  string Uuid = 1;
+  string Path = 2;
+  NodeType Type = 3;
+  int64 Size = 4;
+  int64 MTime = 5;
+  int32 Mode = 6;
+  string Etag = 7;
+  map<string, string> MetaStore = 8;
+}
+
+message ReadNodeRequest { Node Node = 1; bool WithExtendedStats = 3; }
+message ReadNodeResponse { bool Success = 1; Node Node = 2; }
+message ListNodesRequest { Node Node = 1; bool Recursive = 2; int64 Limit = 4; int64 Offset = 5; }
+message ListNodesResponse { Node Node = 1; }
+message CreateNodeRequest { Node Node = 1; bool UpdateIfExists = 2; }
+message CreateNodeResponse { bool Success = 1; Node Node = 2; }
+message UpdateNodeRequest { Node From = 1; Node To = 2; }
+message UpdateNodeResponse { bool Success = 1; Node Node = 2; }
+message StreamChangesRequest { string RootPath = 1; }
+message NodeChangeEvent {
+  enum EventType {
+    CREATE = 0; READ = 1; UPDATE_PATH = 2; UPDATE_CONTENT = 3;
+    UPDATE_META = 4; DELETE = 5; UPDATE_USER_META = 6;
+  }
+  EventType Type = 1;
+  Node Source = 2;
+  Node Target = 3;
+  map<string, string> Metadata = 6;
+}

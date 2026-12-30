@@ -179,7 +179,8 @@ Workspace nodes carry this metadata: `ws_uuid`, `ws_slug`, `ws_label`, `ws_scope
 - `node_readonly` or `level_readonly` being true means uploads are refused.
 
 Skip these entries in every listing: any node named `.pydio`; the folder `recycle_bin` directly below the workspace
-root including everything inside; nodes with `Etag == "temporary"` (re-read them later).
+root including everything inside. A file with `Etag == "temporary"` exists but must not be stored yet (re-read it
+later); never treat it as missing.
 
 ### 5.3 Change events
 
@@ -189,6 +190,12 @@ Open one stream per workspace with `RootPath = slug`. Connect in this order so n
 2. List the workspace recursively and compare the result with the local database.
 3. Process the buffered events, then continue live.
 4. When the stream ends for any reason, wait (5 s, doubling up to 5 min) and start again at 1.
+
+Two properties of the Go server matter for the client:
+
+- The response headers of `StreamChanges` arrive only with the first event. Do not wait for them before listing.
+- Do not send HTTP/2 pings more often than every five minutes. The default enforcement policy closes such
+  connections (`too_many_pings`), which would hit every idle change stream.
 
 Treat an event only as a hint that a path changed. Call `ReadNode` for the current state instead of trusting the `Etag`
 or `Size` inside the event. This makes duplicates, reordering and echoes of our own changes harmless. `UPDATE_PATH`
