@@ -46,6 +46,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    // For the uninstaller: no window, no engine and no hand-over to a running instance.
+    #[cfg(windows)]
+    if std::env::args().any(|a| a == "--unregister") {
+        let documents = dirs::document_dir().ok_or("there is no documents folder")?;
+        provider_windows::uninstall(&documents.join("Better Cells Recovery"))?;
+        return Ok(());
+    }
+
     tauri::Builder::default()
         // First, so that a second start ends before anything else happens.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -143,6 +151,11 @@ fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         quitting: AtomicBool::new(false),
     });
     tray::create(app)?;
+    // Only now: a page asks for settings and status as soon as it loads, which fails for good
+    // if the state above is not there yet. Hence `"create": false` in the configuration.
+    for window in &app.config().app.windows {
+        tauri::WebviewWindowBuilder::from_config(app, window)?.build()?;
+    }
 
     let settings = tauri::async_runtime::block_on(engine.settings())?;
     apply_settings(app, &settings);

@@ -452,6 +452,7 @@ name = "better-cells"
 version = "0.1.0"
 dependencies = [
  "cells-client",
+ "dirs 7.0.0",
  "fs4",
  "provider-mirror",
  "provider-windows",

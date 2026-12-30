@@ -7,6 +7,7 @@
 mod entry;
 mod filter;
 mod registration;
+mod uninstall;
 mod worker;
 
 use std::collections::{HashMap, HashSet};
@@ -33,7 +34,7 @@ use tokio_util::sync::CancellationToken;
 use crate::entry::{Entry, Identity, cf_error};
 use crate::filter::Filter;
 
-pub use crate::registration::unregister_all;
+pub use crate::uninstall::uninstall;
 
 #[derive(Clone)]
 pub(crate) struct Workspace {

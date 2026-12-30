@@ -1,6 +1,6 @@
 //! Registration of the sync root, architecture section 9. It persists across restarts.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cloud_filter::root::{
@@ -134,14 +134,16 @@ pub fn unregister(account_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Every sync root of this application, for the uninstaller.
-pub fn unregister_all() -> Result<()> {
+/// Every sync root of this application with its folder.
+pub fn roots() -> Result<Vec<(SyncRootId, PathBuf)>> {
+    let mut found = Vec::new();
     for info in active_roots().map_err(cf_error)? {
         let id = info.id();
         let (provider, _, _) = id.to_components();
         if provider.to_string_lossy() == PROVIDER {
-            id.unregister().map_err(cf_error)?;
+            let folder = id.info().map_err(cf_error)?.path();
+            found.push((id, folder));
         }
     }
-    Ok(())
+    Ok(found)
 }

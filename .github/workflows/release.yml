@@ -1,0 +1,60 @@
+name: Release
+
+# Builds the signed update packages and prepares a draft release. Nothing is rolled out until
+# the maintainer publishes the draft. Needs the repository secret TAURI_SIGNING_PRIVATE_KEY.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/ui/package-lock.json
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+        working-directory: apps/desktop/ui
+      - run: npm run tauri build
+        working-directory: apps/desktop/ui
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+      - name: Draft release with update manifest and checksums
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "tag $GITHUB_REF_NAME does not match version $version" >&2
+            exit 1
+          fi
+          built="target/release/bundle/nsis/Better Cells_${version}_x64-setup.exe"
+          setup="Better-Cells_${version}_x64-setup.exe"
+          mkdir release
+          cp "$built" "release/$setup"
+          cp "$built.sig" "release/$setup.sig"
+          VERSION="$version" SETUP="$setup" node -e '
+            const fs = require("fs");
+            const { VERSION, SETUP, GITHUB_REPOSITORY } = process.env;
+            fs.writeFileSync("release/latest.json", JSON.stringify({
+              version: VERSION,
+              pub_date: new Date().toISOString(),
+              platforms: { "windows-x86_64": {
+                signature: fs.readFileSync(`release/${SETUP}.sig`, "utf8"),
+                url: `https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/${SETUP}`,
+              } },
+            }, null, 2));
+          '
+          (cd release && sha256sum "$setup" > SHA256SUMS.txt)
+          gh release create "v$version" release/* --draft --target "$GITHUB_SHA" --title "Better Cells $version"
