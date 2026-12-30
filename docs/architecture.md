@@ -385,6 +385,9 @@ package, and this check cannot be turned off.
 - **Running a setup file.** A custom NSIS template detects an existing installation and behaves like an update: no
   wizard pages, the running app is asked to quit (`better-cells.exe --quit`), files are replaced, the app starts again.
   The same version replaces too, which allows testing new builds.
+- **Uninstalling.** `better-cells.exe --unregister` copies every complete file that is not in sync to
+  `Documents\Better Cells Recovery` and then removes the sync root. It needs neither database nor server. If a file
+  cannot be saved, the sync root stays registered.
 - **Updates keep everything.** Settings, database, credentials and the sync root stay. Uninstall steps (unregistering the
   sync root, removing autostart) run only when the user uninstalls, never during an update.
 - A SmartScreen warning appears for a setup file downloaded in the browser. Packages the app downloads itself do not

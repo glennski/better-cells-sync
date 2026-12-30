@@ -8,6 +8,11 @@ Better Cells is licensed under GPL-3.0 (see [LICENSE](LICENSE)). It includes or 
 [Material Symbols](https://github.com/google/material-design-icons) by Google, Apache License 2.0
 (<https://www.apache.org/licenses/LICENSE-2.0>). The icons used are embedded in `apps/desktop/ui/src/icons.tsx`.
 
+## Installer
+
+`apps/desktop/src-tauri/nsis/installer.nsi` is the NSIS template of
+[tauri-bundler](https://github.com/tauri-apps/tauri) (MIT OR Apache-2.0) with the changes marked in it.
+
 ## Rust crates used directly
 
 | Crate | License |
@@ -20,6 +25,7 @@ Better Cells is licensed under GPL-3.0 (see [LICENSE](LICENSE)). It includes or 
 | bytes | MIT |
 | cloud-filter | MIT |
 | file-id | MIT OR Apache-2.0 |
+| dirs | MIT OR Apache-2.0 |
 | fs4 | MIT OR Apache-2.0 |
 | futures | MIT OR Apache-2.0 |
 | http | MIT OR Apache-2.0 |
