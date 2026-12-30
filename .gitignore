@@ -1,10 +1,7 @@
-sync-*
-csync
-cells-sync*
-sync.exe*
+/target
+node_modules
+dist
+gen
+*.log
 .vscode
-.pydio
-debug
-package-lock.json
-/.idea/
-*.syso
+.idea

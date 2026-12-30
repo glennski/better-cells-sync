@@ -1,2 +1,5 @@
-# Ignore generated Code
-app/ux/* linguist-generated
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+*.woff2 binary
