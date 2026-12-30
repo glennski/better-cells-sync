@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 /// Architecture section 11.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Settings {
     pub stream_root: String,
     /// Bytes per second, 0 = unlimited.

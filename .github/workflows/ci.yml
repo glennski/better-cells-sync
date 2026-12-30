@@ -28,3 +28,9 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --no-run
+      - name: Generated TypeScript types are current
+        shell: bash
+        run: |
+          cargo run -q -p better-cells -- --export-types
+          git status --porcelain --untracked-files=all -- apps/desktop/ui/src/generated | tee stale.txt
+          test ! -s stale.txt

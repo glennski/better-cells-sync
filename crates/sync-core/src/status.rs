@@ -12,6 +12,7 @@ use crate::provider::{LocalUsage, Mode, WorkspaceId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum Connection {
     #[default]
     SignedOut,
@@ -24,6 +25,7 @@ pub enum Connection {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum WorkspaceState {
     #[default]
     Starting,
@@ -41,6 +43,7 @@ pub enum WorkspaceState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AccountInfo {
     pub server_url: String,
     pub username: String,
@@ -50,6 +53,7 @@ pub struct AccountInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct WorkspaceInfo {
     pub id: WorkspaceId,
     pub ws_uuid: String,
@@ -67,6 +71,7 @@ pub struct WorkspaceInfo {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum Direction {
     Up,
     Down,
@@ -74,9 +79,11 @@ pub enum Direction {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Transfer {
     pub op_id: i64,
     pub workspace_id: WorkspaceId,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub path: RelPath,
     pub direction: Direction,
     pub bytes_done: u64,
@@ -85,6 +92,7 @@ pub struct Transfer {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Finished {
     pub op_id: i64,
     pub workspace_id: WorkspaceId,
@@ -99,6 +107,7 @@ pub struct Finished {
 /// One per code and workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Notice {
     pub code: ErrorCode,
     pub workspace_id: Option<WorkspaceId>,
@@ -111,10 +120,13 @@ pub struct Notice {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ConflictInfo {
     pub id: i64,
     pub workspace_id: WorkspaceId,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub path: RelPath,
+    #[cfg_attr(feature = "ts", ts(type = "'file' | 'folder'"))]
     pub kind: NodeKind,
     pub local_size: Option<u64>,
     pub local_mtime: i64,
@@ -125,6 +137,7 @@ pub struct ConflictInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct StatusSnapshot {
     pub connection: Connection,
     pub account: Option<AccountInfo>,

@@ -82,6 +82,7 @@ impl PendingSignIn {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AvailableWorkspace {
     pub id: String,
     pub label: String,
@@ -94,13 +95,16 @@ pub struct AvailableWorkspace {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PendingFile {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub path: RelPath,
     pub size: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum TargetCheck {
     Ok,
     /// Usable after the user confirms that the content is uploaded.
@@ -110,9 +114,12 @@ pub enum TargetCheck {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SearchHit {
     pub workspace_id: WorkspaceId,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub path: RelPath,
+    #[cfg_attr(feature = "ts", ts(type = "'file' | 'folder'"))]
     pub kind: NodeKind,
     pub size: u64,
     pub mtime: i64,

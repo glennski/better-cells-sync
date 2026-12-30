@@ -35,3 +35,19 @@ pub use status::{
     AccountInfo, ConflictInfo, Connection, Direction, Finished, Notice, StatusSnapshot, Transfer,
     WorkspaceInfo, WorkspaceState,
 };
+
+/// Writes the TypeScript form of everything the desktop UI receives or sends into `dir`.
+#[cfg(feature = "ts")]
+pub fn export_types(dir: &std::path::Path) -> std::result::Result<(), ts_rs::ExportError> {
+    use ts_rs::TS;
+    let config = ts_rs::Config::new()
+        .with_out_dir(dir)
+        .with_large_int("number");
+    StatusSnapshot::export_all(&config)?;
+    Settings::export_all(&config)?;
+    Choice::export_all(&config)?;
+    AvailableWorkspace::export_all(&config)?;
+    PendingFile::export_all(&config)?;
+    TargetCheck::export_all(&config)?;
+    SearchHit::export_all(&config)
+}
