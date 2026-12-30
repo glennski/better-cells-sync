@@ -275,6 +275,7 @@ A workspace is one of `Starting | UpToDate | Syncing { uploads, downloads } | Pa
 | `unsupported_hashing` | datasource uses an old hash format | workspace halted |
 | `provider_unavailable` | Cloud Files not usable | streaming workspaces halted |
 | `conflict` | both sides changed | that file only |
+| `database_recreated` | the local database was damaged and replaced | notice until the next start |
 | `internal` | unexpected, details in the log | that operation |
 
 Notices are deduplicated by code and workspace. One outage is one notice.

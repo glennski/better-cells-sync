@@ -141,6 +141,8 @@ struct Inner {
     status: watch::Sender<StatusSnapshot>,
     usage: Mutex<HashMap<WorkspaceId, LocalUsage>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
+    /// The database was damaged at start and has been replaced.
+    database_recreated: bool,
 }
 
 #[derive(Clone)]
@@ -281,6 +283,7 @@ impl Engine {
             status: watch::channel(StatusSnapshot::default()).0,
             usage: Mutex::new(HashMap::new()),
             tasks: Mutex::new(Vec::new()),
+            database_recreated: recreated,
         })))
     }
 
@@ -1251,13 +1254,19 @@ impl Engine {
             Connection::UntrustedCertificate => Some(ErrorCode::UntrustedCertificate),
             _ => None,
         };
-        snapshot.notices.extend(global.map(|code| Notice {
-            code,
-            workspace_id: None,
-            count: 1,
-            names: Vec::new(),
-            op_id: None,
-        }));
+        let recreated = self
+            .0
+            .database_recreated
+            .then_some(ErrorCode::DatabaseRecreated);
+        snapshot
+            .notices
+            .extend(global.into_iter().chain(recreated).map(|code| Notice {
+                code,
+                workspace_id: None,
+                count: 1,
+                names: Vec::new(),
+                op_id: None,
+            }));
 
         let mut remaining = 0;
         for row in store.workspaces().await? {

@@ -20,6 +20,7 @@ pub enum ErrorCode {
     UnsupportedHashing,
     ProviderUnavailable,
     Conflict,
+    DatabaseRecreated,
     Internal,
     // Answers to commands of the user.
     AlreadyAdded,
