@@ -372,13 +372,18 @@ impl Job {
             return Ok(self.stale());
         };
         let source = self.stat_remote(remote.as_ref(), &self.path).await?;
-        if source.is_none_or(|s| s.uuid != base.uuid) {
+        if source.is_none_or(|s| s.uuid != base.uuid)
+            || self.stat_remote(remote.as_ref(), &to).await?.is_some()
+        {
             return Ok(self.stale());
         }
         let node = remote
             .rename(&self.remote_path(&self.path), &self.remote_path(&to))
             .await?;
-        self.mark_synced(&to, &node, &moved.version).await?;
+        // Edited as well as renamed: it stays marked as not synchronized until it is uploaded.
+        if !moved.dirty && base.local.is_some_and(|v| v.same(&moved.version)) {
+            self.mark_synced(&to, &node, &moved.version).await?;
+        }
         let renamed = BaseNode {
             path: to.clone(),
             uuid: node.uuid,

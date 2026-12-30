@@ -185,6 +185,17 @@ fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
     Ok(connection)
 }
 
+/// Whether the file itself is unusable, as opposed to locked or unreadable for now.
+fn is_damaged(error: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode as Code;
+    // `InvalidQuery` is the failed quick check above.
+    matches!(error, rusqlite::Error::InvalidQuery)
+        || matches!(
+            error.sqlite_error_code(),
+            Some(Code::NotADatabase | Code::DatabaseCorrupt)
+        )
+}
+
 fn rel(value: String) -> rusqlite::Result<RelPath> {
     RelPath::new(value).map_err(|_| rusqlite::Error::InvalidQuery)
 }
@@ -359,7 +370,7 @@ impl Store {
         tokio::task::spawn_blocking(move || {
             let (connection, recreated) = match open_connection(&path) {
                 Ok(connection) => (connection, false),
-                Err(e) if path.exists() => {
+                Err(e) if path.exists() && is_damaged(&e) => {
                     tracing::error!("database cannot be opened, starting a new one: {e}");
                     let aside = path.with_extension(format!("corrupt-{}", now_ms()));
                     std::fs::rename(&path, &aside)?;
@@ -831,7 +842,12 @@ impl Store {
                 "INSERT INTO conflict (workspace_id, path, local_size, local_mtime, remote_size,
                                        remote_mtime, remote_hash, detected_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT (workspace_id, path) DO UPDATE SET local_size = ?3, local_mtime = ?4,
+                 ON CONFLICT (workspace_id, path) DO UPDATE SET
+                   detected_at = CASE
+                     WHEN local_size IS ?3 AND local_mtime IS ?4 AND remote_size IS ?5
+                       AND remote_mtime IS ?6 AND remote_hash IS ?7 THEN detected_at
+                     ELSE max(?8, detected_at + 1) END,
+                   local_size = ?3, local_mtime = ?4,
                    remote_size = ?5, remote_mtime = ?6, remote_hash = ?7",
                 params![
                     row.workspace_id.0,
@@ -889,10 +905,7 @@ impl Store {
 
     pub async fn settings(&self) -> Result<Settings> {
         let stored = self.value("settings").await?;
-        Ok(stored
-            .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
-            .unwrap_or_default()
-            .validated())
+        Ok(stored.map_or_else(Settings::default, |s| Settings::read(&s)))
     }
 
     pub async fn save_settings(&self, settings: &Settings) -> Result<()> {

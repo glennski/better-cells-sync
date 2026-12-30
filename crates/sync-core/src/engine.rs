@@ -194,6 +194,8 @@ fn is_writable(path: &Path) -> bool {
 /// A folder below `root` for a workspace that holds nothing and belongs to no other one.
 async fn free_folder(root: PathBuf, label: String, taken: Vec<PathBuf>) -> Result<PathBuf> {
     blocking(move || {
+        // Fails here if the folder cannot be read; every name would look taken otherwise.
+        is_empty_or_missing(&root)?;
         let name = names::workspace_folder_name(&label, |name| {
             let candidate = root.join(name);
             taken.iter().any(|t| overlaps(&candidate, t))
@@ -313,9 +315,7 @@ impl Engine {
         }
         let ids: Vec<WorkspaceId> = self.0.actors.lock().await.keys().copied().collect();
         let stop = async {
-            for id in &ids {
-                self.stop_actor(*id).await;
-            }
+            futures::future::join_all(ids.iter().map(|id| self.stop_actor(*id))).await;
             for row in self.store().workspaces().await.unwrap_or_default() {
                 if let Ok(provider) = self.provider(row.mode) {
                     let _ = provider.detach(row.id).await;
@@ -950,10 +950,22 @@ impl Engine {
         row.lifecycle = Lifecycle::Switching;
         self.store().update_workspace(row.clone()).await?;
         self.stop_actor(row.id).await;
+        let left = self.clear_side(&row, root, copy).await;
+        if let Err(e) = left {
+            row.lifecycle = Lifecycle::Active;
+            self.store().update_workspace(row.clone()).await?;
+            self.start_actor(row).await;
+            return Err(e);
+        }
+        Ok(row)
+    }
+
+    /// Takes a stopped workspace away from its provider.
+    async fn clear_side(&self, row: &WorkspaceRow, root: &Path, copy: bool) -> Result<()> {
         // Loaded content moves along, so it is not downloaded again. A failure only costs time.
         if copy
             && row.mode == Mode::Stream
-            && let Err(e) = self.copy_loaded(&row, root, &HashSet::new()).await
+            && let Err(e) = self.copy_loaded(row, root, &HashSet::new()).await
         {
             tracing::warn!("loaded files not copied: {e}");
         }
@@ -961,10 +973,10 @@ impl Engine {
         self.store().clear_nodes(row.id).await?;
         let old = self.provider(row.mode)?;
         match row.mode {
-            Mode::Stream => old.remove_workspace(&actor::config(&row)).await?,
+            Mode::Stream => old.remove_workspace(&actor::config(row)).await?,
             Mode::Mirror => old.detach(row.id).await?,
         }
-        Ok(row)
+        Ok(())
     }
 
     /// Second half: record the new folder and start again.
@@ -994,7 +1006,7 @@ impl Engine {
                         .value(&format!("switch:{}", id.0))
                         .await?
                         .and_then(|json| serde_json::from_str::<SwitchPlan>(&json).ok());
-                    match plan {
+                    match plan.filter(|p| !p.mirror && row.mode == Mode::Stream) {
                         Some(plan) => {
                             let mode = if plan.mirror {
                                 Mode::Mirror
@@ -1135,7 +1147,8 @@ impl Engine {
         Ok(())
     }
 
-    pub async fn resolve_conflict(&self, id: i64, choice: Choice) -> Result<()> {
+    /// `seen` is `detected_at` of the conflict the user decided about.
+    pub async fn resolve_conflict(&self, id: i64, choice: Choice, seen: i64) -> Result<()> {
         let Some(conflict) = self.store().conflict(id).await? else {
             return Ok(());
         };
@@ -1143,6 +1156,7 @@ impl Engine {
         let command = Command::Resolve {
             conflict: id,
             choice,
+            seen,
             reply,
         };
         if !self.command(conflict.workspace_id, command).await {

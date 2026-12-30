@@ -32,10 +32,14 @@ pub enum RemoteEvent {
     Subtree(Vec<RemoteNode>),
     /// The workspace cannot be used until further notice.
     Halted(ErrorCode),
+    /// The workspace has another slug on the server now.
+    Slug(String),
 }
 
 pub struct Watcher {
     pub shared: Arc<Shared>,
+    /// Identifies the workspace. Its slug can change and can be given to another one.
+    pub uuid: String,
     pub slug: String,
     pub events: mpsc::Sender<RemoteEvent>,
     /// Asks for a new full listing.
@@ -44,7 +48,7 @@ pub struct Watcher {
 
 impl Watcher {
     /// Runs until the engine stops listening.
-    pub async fn run(self) {
+    pub async fn run(mut self) {
         let mut connection = self.shared.connection.subscribe();
         let mut backoff = Duration::from_secs(5);
         loop {
@@ -98,16 +102,23 @@ impl Watcher {
     }
 
     /// One connection: open the event stream, list, then follow the events.
-    async fn follow(&self, remote: &dyn Remote) -> Result<()> {
+    async fn follow(&mut self, remote: &dyn Remote) -> Result<()> {
         let workspace = remote
             .workspaces()
             .await?
             .into_iter()
-            .find(|w| w.slug == self.slug)
+            .find(|w| w.uuid == self.uuid)
             // Revoked or removed. An empty listing must never be read as "all files deleted".
             .ok_or_else(|| {
                 Error::new(ErrorCode::WorkspaceForbidden, "workspace is not available")
             })?;
+
+        if workspace.slug != self.slug {
+            self.slug = workspace.slug.clone();
+            if !self.send(RemoteEvent::Slug(self.slug.clone())).await {
+                return Ok(());
+            }
+        }
 
         let mut changes = remote.changes(&self.slug).await?;
         let root = RemotePath::new(self.slug.clone(), RelPath::root());

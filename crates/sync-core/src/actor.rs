@@ -31,6 +31,10 @@ const SETTLE_REMOVAL: Duration = Duration::from_secs(5);
 /// A file that is written all the time is examined anyway after this.
 const SETTLE_LIMIT: Duration = Duration::from_secs(60);
 const MAX_ATTEMPTS: u32 = 5;
+/// Files hashed at once; more would queue ahead of the database on the blocking threads.
+const HASHING_AT_ONCE: usize = 4;
+/// Paths examined before commands and transfers get their turn again.
+const BATCH: usize = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -46,6 +50,8 @@ pub enum Command {
     Resolve {
         conflict: i64,
         choice: Choice,
+        /// `detected_at` of the conflict as the user saw it.
+        seen: i64,
         reply: oneshot::Sender<Result<()>>,
     },
     Stop(oneshot::Sender<()>),
@@ -68,6 +74,8 @@ enum Internal {
 struct Due {
     at: Instant,
     first: Instant,
+    /// Since when the entry is known to be gone.
+    missing_since: Option<Instant>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +93,8 @@ struct Planned {
     remote_hash: Option<BlockHash>,
     bytes: u64,
     attempts: u32,
+    /// Failures without a server or session. They are not counted as attempts.
+    stalls: u32,
     not_before: Instant,
     created: Instant,
     state: OpState,
@@ -194,6 +204,26 @@ struct Channels {
     local_rx: mpsc::Receiver<LocalEvent>,
 }
 
+/// The folders above `path`.
+fn ancestors(path: &RelPath) -> impl Iterator<Item = RelPath> {
+    std::iter::successors(path.parent(), RelPath::parent)
+}
+
+/// What holds operations back, collected once per round of scheduling.
+#[derive(Default)]
+struct Blockers {
+    /// New folders, renames and running deletions: everything below them waits.
+    above: HashSet<RelPath>,
+    /// Deletions on the server, which include the deletions below them.
+    deletes: HashSet<RelPath>,
+    /// Folders with an open operation below.
+    open: HashSet<RelPath>,
+    /// Folders with an open operation below that is not a deletion on the server.
+    open_other: HashSet<RelPath>,
+    /// Folders with paths below that still have to be examined.
+    unexamined: HashSet<RelPath>,
+}
+
 /// Is `path` strictly below `ancestor`?
 fn below(path: &RelPath, ancestor: &RelPath) -> bool {
     path != ancestor && path.starts_with(ancestor)
@@ -223,6 +253,7 @@ impl Actor {
         let (remote_events, mut remote_rx) = mpsc::channel(64);
         let watcher = Watcher {
             shared: self.shared.clone(),
+            uuid: self.row.ws_uuid.clone(),
             slug: self.row.slug.clone(),
             events: remote_events,
             relist: self.relist.clone(),
@@ -255,7 +286,11 @@ impl Actor {
                 _ = connection.changed() => {
                     if *connection.borrow() == Connection::Online {
                         let now = Instant::now();
-                        self.ops.values_mut().for_each(|o| o.not_before = now);
+                        // What failed again and again while online keeps its pause.
+                        self.ops
+                            .values_mut()
+                            .filter(|o| o.stalls <= 1)
+                            .for_each(|o| o.not_before = now);
                     }
                 }
                 () = shared.slot_freed.notified() => {}
@@ -373,6 +408,15 @@ impl Actor {
     // Events
 
     fn mark(&mut self, path: RelPath, delay: Duration) {
+        self.enqueue(path, delay, None);
+    }
+
+    /// An entry that is gone is only believed after [`SETTLE_REMOVAL`].
+    fn mark_removed(&mut self, path: RelPath) {
+        self.enqueue(path, SETTLE_REMOVAL, Some(Instant::now()));
+    }
+
+    fn enqueue(&mut self, path: RelPath, delay: Duration, missing_since: Option<Instant>) {
         if path.is_root() {
             self.rescan = true;
             return;
@@ -380,15 +424,24 @@ impl Actor {
         let now = Instant::now();
         let first = self.dirty.get(&path).map_or(now, |d| d.first);
         let at = (now + delay).min(first + SETTLE_LIMIT);
-        self.dirty.insert(path, Due { at, first });
+        self.dirty.insert(
+            path,
+            Due {
+                at,
+                first,
+                missing_since,
+            },
+        );
     }
 
+    /// Looks again later for a reason other than new events, so the time limit starts anew.
     fn postpone(&mut self, path: RelPath, due: Due, at: Instant) {
         self.dirty.insert(
             path,
             Due {
                 at,
-                first: due.first,
+                first: at,
+                missing_since: due.missing_since,
             },
         );
     }
@@ -400,9 +453,9 @@ impl Actor {
         }
         match event {
             LocalEvent::Changed(path) => self.mark(path, SETTLE),
-            LocalEvent::Removed(path) => self.mark(path, SETTLE_REMOVAL),
+            LocalEvent::Removed(path) => self.mark_removed(path),
             LocalEvent::Renamed { from, to } => {
-                self.mark(from, SETTLE_REMOVAL);
+                self.mark_removed(from);
                 self.mark(to, SETTLE);
             }
             LocalEvent::Rescan => self.rescan = true,
@@ -442,6 +495,12 @@ impl Actor {
                 }
             }
             RemoteEvent::Halted(code) => self.set_halted(Some(code)).await,
+            // Renamed on the server. Paths and the content for placeholders need the new one.
+            RemoteEvent::Slug(slug) => {
+                self.row.slug = slug;
+                self.log(self.shared.store.update_workspace(self.row.clone()).await);
+                self.attach().await;
+            }
         }
     }
 
@@ -552,7 +611,7 @@ impl Actor {
             }
         }
         for path in base.keys().filter(|p| !local.contains_key(*p)) {
-            self.mark(path.clone(), SETTLE_REMOVAL);
+            self.mark_removed(path.clone());
         }
     }
 
@@ -576,9 +635,10 @@ impl Actor {
             Command::Resolve {
                 conflict,
                 choice,
+                seen,
                 reply,
             } => {
-                let result = self.resolve(conflict, choice).await;
+                let result = self.resolve(conflict, choice, seen).await;
                 let _ = reply.send(result);
             }
             Command::Stop(_) => {}
@@ -671,6 +731,7 @@ impl Actor {
             .collect();
         // Parents before their content.
         due.sort_by(|a, b| (a.0.depth(), &a.0).cmp(&(b.0.depth(), &b.0)));
+        due.truncate(BATCH);
         for (path, _) in due {
             if !self.online() || self.halted.is_some() {
                 return;
@@ -695,8 +756,11 @@ impl Actor {
     fn covered(&self, path: &RelPath) -> bool {
         self.ops.iter().any(|(from, op)| {
             let touches = from == path || op.target.as_ref() == Some(path);
-            let rename = matches!(op.kind, OpKind::RenameLocal | OpKind::RenameRemote);
-            (op.state == OpState::Running && touches)
+            let running = op.state == OpState::Running;
+            // A rename that failed for good must not freeze what is around it.
+            let rename = matches!(op.kind, OpKind::RenameLocal | OpKind::RenameRemote)
+                && !matches!(op.state, OpState::Failed(_));
+            (running && (touches || (op.kind.is_delete() && below(path, from))))
                 || (rename
                     && (touches
                         || below(path, from)
@@ -718,6 +782,12 @@ impl Actor {
             self.remote_seen.remove(&path);
             return Ok(());
         }
+        // Before the local side is asked: it may not even accept such a name.
+        if !names::path_representable(&path, self.shared.platform) {
+            self.remote_seen.remove(&path);
+            self.unsupported.insert(path);
+            return Ok(());
+        }
         if self.covered(&path) || self.hashing.contains(&path) {
             self.postpone(path, due, Instant::now() + Duration::from_secs(1));
             return Ok(());
@@ -728,13 +798,28 @@ impl Actor {
         let base = self.shared.store.node(id, &path).await?;
         let remote = self.stat_remote(&path).await?;
 
-        if base.is_some() && local.is_none() && Instant::now() < due.first + SETTLE_REMOVAL {
-            self.postpone(path, due, due.first + SETTLE_REMOVAL);
+        if base.is_some()
+            && local.is_none()
+            && due
+                .missing_since
+                .is_none_or(|since| since.elapsed() < SETTLE_REMOVAL)
+        {
+            let since = due.missing_since.unwrap_or_else(Instant::now);
+            let due = Due {
+                missing_since: Some(since),
+                ..due
+            };
+            self.postpone(path, due, since + SETTLE_REMOVAL);
             return Ok(());
         }
         self.remote_seen.remove(&path);
-        if remote.is_some() && !names::path_representable(&path, self.shared.platform) {
-            self.unsupported.insert(path);
+        // The old side of a rename that failed: deleting it on the server would be the wrong
+        // conclusion while the file simply has another name here.
+        if local.is_none()
+            && self.ops.get(&path).is_some_and(|o| {
+                o.kind == OpKind::RenameRemote && matches!(o.state, OpState::Failed(_))
+            })
+        {
             return Ok(());
         }
 
@@ -783,9 +868,13 @@ impl Actor {
                             .map(|(_, h)| *h)
                     });
                     if hash.is_none() {
-                        self.start_hashing(path.clone()).await;
                         if remote.is_some() {
-                            self.remote_seen.insert(path, remote);
+                            self.remote_seen.insert(path.clone(), remote);
+                        }
+                        if self.hashing.len() < HASHING_AT_ONCE {
+                            self.start_hashing(path).await;
+                        } else {
+                            self.postpone(path, due, Instant::now() + Duration::from_millis(200));
                         }
                         return Ok(());
                     }
@@ -826,7 +915,7 @@ impl Actor {
             && local.as_ref().is_some_and(|l| l.kind == NodeKind::Folder)
         {
             // Its content may not have been announced.
-            if !self.ops.contains_key(&path) {
+            if !self.ops.contains_key(&path) && !self.blocked.contains(&path) {
                 self.rescan = true;
             }
         }
@@ -862,6 +951,29 @@ impl Actor {
         }
         if decision != D::Wait {
             self.waits.remove(&path);
+        }
+        // A folder with something that may not be uploaded stays.
+        if decision == D::DeleteLocal && self.blocked.iter().any(|p| below(p, &path)) {
+            self.drop_op(&path).await;
+            self.blocked.insert(path);
+            return Ok(());
+        }
+        // Recycling the folder would take content that could never be shown here. It comes
+        // back instead, and the notice about the names says why.
+        if decision == D::DeleteRemote
+            && base.as_ref().is_some_and(|b| b.kind == NodeKind::Folder)
+            && self.unsupported.iter().any(|p| below(p, &path))
+        {
+            self.drop_op(&path).await;
+            let known = self.shared.store.subtree(id, &path).await?;
+            self.shared
+                .store
+                .apply(id, None, vec![BaseChange::Delete(path)])
+                .await?;
+            for node in known {
+                self.mark(node.path, Duration::ZERO);
+            }
+            return Ok(());
         }
         let expected = local.as_ref().map(|l| l.version);
         let kind = match decision {
@@ -1080,6 +1192,16 @@ impl Actor {
     }
 
     async fn plan_rename(&mut self, kind: OpKind, from: RelPath, to: RelPath) -> Result<()> {
+        if let Some(op) = self
+            .ops
+            .get_mut(&from)
+            .filter(|o| o.state == OpState::Running)
+        {
+            op.cancel.cancel();
+            op.not_before = Instant::now() + SETTLE_REMOVAL;
+            self.mark(to, Duration::from_secs(1));
+            return Ok(());
+        }
         // What was planned or noted below either side is looked at again after the rename.
         let stale: Vec<RelPath> = self
             .ops
@@ -1105,7 +1227,7 @@ impl Actor {
         expected: Option<LocalVersion>,
         bytes: u64,
     ) -> Result<()> {
-        let mut attempts = 0;
+        let (mut attempts, mut stalls) = (0, 0);
         if let Some(existing) = self.ops.get(&path) {
             let same = existing.kind == kind
                 && existing.target == target
@@ -1118,6 +1240,7 @@ impl Actor {
             }
             if existing.kind == kind {
                 attempts = existing.attempts;
+                stalls = existing.stalls;
             }
         }
         let size = (kind.direction().is_some()).then_some(bytes);
@@ -1136,6 +1259,7 @@ impl Actor {
                 remote_hash,
                 bytes,
                 attempts,
+                stalls,
                 not_before: Instant::now(),
                 created: Instant::now(),
                 state: OpState::Queued,
@@ -1161,40 +1285,55 @@ impl Actor {
 
     // Scheduling
 
-    fn ready(&self, path: &RelPath, op: &Planned) -> bool {
-        // A new folder or a rename above has to happen first.
-        let waits_above = self.ops.iter().any(|(other, o)| {
-            matches!(
-                o.kind,
-                OpKind::CreateRemoteFolder | OpKind::CreateLocalFolder
-            ) && below(path, other)
-                || matches!(o.kind, OpKind::RenameRemote | OpKind::RenameLocal)
-                    && other != path
-                    && (below(path, other) || o.target.as_ref().is_some_and(|t| below(path, t)))
-        });
-        if waits_above {
+    fn blockers(&self) -> Blockers {
+        let mut blockers = Blockers::default();
+        for (path, op) in &self.ops {
+            let failed = matches!(op.state, OpState::Failed(_));
+            match op.kind {
+                OpKind::CreateRemoteFolder | OpKind::CreateLocalFolder => {
+                    blockers.above.insert(path.clone());
+                }
+                OpKind::RenameRemote | OpKind::RenameLocal if !failed => {
+                    blockers.above.insert(path.clone());
+                    blockers.above.extend(op.target.clone());
+                }
+                _ if op.kind.is_delete() && op.state == OpState::Running => {
+                    blockers.above.insert(path.clone());
+                }
+                _ => {}
+            }
+            if op.kind == OpKind::DeleteRemote && !failed {
+                blockers.deletes.insert(path.clone());
+            }
+            blockers.open.extend(ancestors(path));
+            if op.kind != OpKind::DeleteRemote {
+                blockers.open_other.extend(ancestors(path));
+            }
+        }
+        for path in self.dirty.keys().chain(self.hashing.iter()) {
+            blockers.unexamined.extend(ancestors(path));
+        }
+        blockers
+    }
+
+    fn ready(&self, path: &RelPath, op: &Planned, blockers: &Blockers) -> bool {
+        // A new folder, a rename or a running deletion above comes first.
+        if ancestors(path).any(|a| blockers.above.contains(&a)) {
             return false;
         }
         if !op.kind.is_delete() {
             return true;
         }
         // Deletions go last: nothing below may be open or unexamined.
-        let covered_by_parent = op.kind == OpKind::DeleteRemote
-            && self.ops.iter().any(|(other, o)| {
-                o.kind == OpKind::DeleteRemote
-                    && !matches!(o.state, OpState::Failed(_))
-                    && below(path, other)
-            });
-        let open_below = self.ops.iter().any(|(other, o)| {
-            below(other, path)
-                && !(op.kind == OpKind::DeleteRemote && o.kind == OpKind::DeleteRemote)
-        });
-        let unexamined = self
-            .dirty
-            .keys()
-            .chain(self.hashing.iter())
-            .any(|p| below(p, path));
-        !covered_by_parent && !open_below && !unexamined
+        if blockers.unexamined.contains(path) {
+            return false;
+        }
+        if op.kind == OpKind::DeleteRemote {
+            !ancestors(path).any(|a| blockers.deletes.contains(&a))
+                && !blockers.open_other.contains(path)
+        } else {
+            !blockers.open.contains(path)
+        }
     }
 
     fn schedule(&mut self) {
@@ -1213,11 +1352,21 @@ impl Actor {
             return;
         }
         let now = Instant::now();
+        if !self
+            .ops
+            .values()
+            .any(|o| o.state == OpState::Queued && o.not_before <= now)
+        {
+            return;
+        }
+        let blockers = self.blockers();
         let mut candidates: Vec<(u8, bool, u64, usize, RelPath)> = self
             .ops
             .iter()
             .filter(|(path, op)| {
-                op.state == OpState::Queued && op.not_before <= now && self.ready(path, op)
+                op.state == OpState::Queued
+                    && op.not_before <= now
+                    && self.ready(path, op, &blockers)
             })
             .map(|(path, op)| {
                 let young = now.duration_since(op.created) < Duration::from_secs(600);
@@ -1340,6 +1489,8 @@ impl Actor {
                         .collect();
                     for child in covered {
                         self.drop_op(&child).await;
+                        // It may have been created again meanwhile.
+                        self.mark(child, SETTLE);
                     }
                 }
                 if matches!(op.kind, OpKind::RenameRemote | OpKind::RenameLocal) {
@@ -1378,7 +1529,10 @@ impl Actor {
         self.shared.observe(&error);
         let code = error.code();
         match code {
-            ErrorCode::UnsupportedHashing | ErrorCode::LocalRootMissing => {
+            ErrorCode::UnsupportedHashing => self.set_halted(Some(code)).await,
+            // Attaching again checks the folder and clears this.
+            ErrorCode::LocalRootMissing => {
+                self.attached = false;
                 self.set_halted(Some(code)).await;
             }
             _ => {}
@@ -1391,13 +1545,15 @@ impl Actor {
             code,
             ErrorCode::Offline | ErrorCode::AuthRequired | ErrorCode::UntrustedCertificate
         );
-        if !free {
+        if free {
+            op.stalls += 1;
+        } else {
             op.attempts += 1;
         }
         let waits = free
             || error.is_transient()
             || matches!(code, ErrorCode::DiskFull | ErrorCode::QuotaExceeded);
-        let delay = backoff(op.attempts.max(1));
+        let delay = backoff(if free { op.stalls } else { op.attempts });
         let (state, stored, next) = if waits || op.attempts < MAX_ATTEMPTS {
             op.not_before = Instant::now() + delay;
             (
@@ -1420,7 +1576,7 @@ impl Actor {
 
     // Conflicts
 
-    async fn resolve(&mut self, conflict: i64, choice: Choice) -> Result<()> {
+    async fn resolve(&mut self, conflict: i64, choice: Choice, seen: i64) -> Result<()> {
         let id = self.row.id;
         let Some(mut row) = self
             .shared
@@ -1431,6 +1587,10 @@ impl Actor {
         else {
             return Ok(());
         };
+        // The row is renewed whenever a side changes: then the user decided about something else.
+        if row.detected_at != seen {
+            return Err(Error::new(ErrorCode::ConflictChanged, "a version changed"));
+        }
         let path = row.path.clone();
         self.remote_seen.remove(&path);
         let local = stat_exact(self.provider.as_ref(), id, &path).await?;
@@ -1454,6 +1614,8 @@ impl Actor {
                 self.provider.rename(id, &path, &copy).await?;
                 self.mark(copy, Duration::ZERO);
                 self.rescan = true;
+                // Against a folder: its content has to be listed.
+                self.relist.notify_one();
             }
             _ if !files => {
                 return Err(Error::new(
@@ -1463,7 +1625,10 @@ impl Actor {
             }
             Choice::UseLocal => {
                 let hash = remote.hash.map(|h| h.to_string());
-                if hash != row.remote_hash || Some(remote.size) != row.remote_size {
+                if hash != row.remote_hash
+                    || Some(remote.size) != row.remote_size
+                    || (hash.is_none() && remote.mtime.saturating_mul(1000) != row.remote_mtime)
+                {
                     row.remote_hash = hash;
                     row.remote_size = Some(remote.size);
                     row.remote_mtime = remote.mtime.saturating_mul(1000);

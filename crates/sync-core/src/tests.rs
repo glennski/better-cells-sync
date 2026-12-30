@@ -167,7 +167,7 @@ async fn keeping_both_versions_of_a_conflict() {
     assert_eq!(server(&s.remote), map(&[("a.txt", "theirs")]));
 
     s.engine
-        .resolve_conflict(conflicts[0].id, Choice::KeepBoth)
+        .resolve_conflict(conflicts[0].id, Choice::KeepBoth, conflicts[0].detected_at)
         .await
         .unwrap();
     idle(&s.engine).await;
@@ -343,6 +343,10 @@ async fn conflict(s: &Setup) -> i64 {
     s.engine.status().borrow().conflicts[0].id
 }
 
+fn seen(s: &Setup) -> i64 {
+    s.engine.status().borrow().conflicts[0].detected_at
+}
+
 #[tokio::test(start_paused = true)]
 async fn using_the_local_version_needs_the_server_version_that_was_seen() {
     let s = setup().await;
@@ -350,12 +354,13 @@ async fn using_the_local_version_needs_the_server_version_that_was_seen() {
     s.remote.put("ws/a.txt", "theirs, newer");
     let error = s
         .engine
-        .resolve_conflict(id, Choice::UseLocal)
+        .resolve_conflict(id, Choice::UseLocal, seen(&s))
         .await
         .unwrap_err();
     assert_eq!(error.code(), ErrorCode::ConflictChanged);
+    idle(&s.engine).await;
     s.engine
-        .resolve_conflict(id, Choice::UseLocal)
+        .resolve_conflict(id, Choice::UseLocal, seen(&s))
         .await
         .unwrap();
     idle(&s.engine).await;
@@ -368,7 +373,7 @@ async fn using_the_server_version_keeps_the_local_one_in_the_trash() {
     let s = setup().await;
     let id = conflict(&s).await;
     s.engine
-        .resolve_conflict(id, Choice::UseRemote)
+        .resolve_conflict(id, Choice::UseRemote, seen(&s))
         .await
         .unwrap();
     idle(&s.engine).await;

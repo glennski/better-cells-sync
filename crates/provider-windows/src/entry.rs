@@ -361,7 +361,18 @@ pub fn walk(folder: &Path) -> Result<Vec<(PathBuf, Entry)>> {
         .min_depth(1)
         .follow_links(false)
     {
-        let item = item.map_err(|e| Error::internal(format!("scan failed: {e}")))?;
+        let item = match item {
+            Ok(item) => item,
+            // Removed while the scan ran.
+            Err(e)
+                if e.depth() > 0
+                    && e.io_error()
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                continue;
+            }
+            Err(e) => return Err(Error::internal(format!("scan failed: {e}"))),
+        };
         if item.path_is_symlink() {
             continue;
         }

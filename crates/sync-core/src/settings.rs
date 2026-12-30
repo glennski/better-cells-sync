@@ -37,6 +37,24 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Reads stored settings. One unusable value must not reset the others, above all not the
+    /// folder the files are in.
+    pub fn read(json: &str) -> Self {
+        let stored: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(json).unwrap_or_default();
+        let mut merged = serde_json::Map::new();
+        for (key, value) in stored {
+            let mut candidate = merged.clone();
+            candidate.insert(key, value);
+            if serde_json::from_value::<Self>(candidate.clone().into()).is_ok() {
+                merged = candidate;
+            }
+        }
+        serde_json::from_value::<Self>(merged.into())
+            .unwrap_or_default()
+            .validated()
+    }
+
     /// Replaces values that make no sense with their defaults.
     pub fn validated(mut self) -> Self {
         let default = Self::default();
@@ -59,10 +77,10 @@ mod tests {
 
     #[test]
     fn unknown_keys_are_ignored_and_bad_values_replaced() {
-        let read: Settings =
-            serde_json::from_str(r#"{"language":"xx","stream_root":"","future":1,"notify":false}"#)
-                .unwrap();
-        let read = read.validated();
+        let read = Settings::read(
+            r#"{"language":"xx","streamRoot":"","future":1,"notify":false,"theme":5}"#,
+        );
+        assert_eq!(read.theme, "system");
         assert_eq!(read.language, "system");
         assert!(!read.notify);
         assert_eq!(read.stream_root, Settings::default().stream_root);

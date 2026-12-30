@@ -94,7 +94,7 @@ pub fn decide(
         (Some(_), None, Some(_)) => D::DeleteRemote,
         // | yes | same    | missing | remove locally
         // | yes | changed | missing | upload: the edit wins
-        (Some(_), Some(l), None) if l.changed => create_remote(l.kind),
+        (Some(b), Some(l), None) if l.changed || l.kind != b.kind => create_remote(l.kind),
         (Some(_), Some(_), None) => D::DeleteLocal,
         // | yes | missing | missing | forget base
         (Some(_), None, None) => D::ForgetBase,

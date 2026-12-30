@@ -69,7 +69,10 @@ pub fn representable(name: &str, platform: Platform) -> bool {
 }
 
 pub fn path_representable(path: &RelPath, platform: Platform) -> bool {
-    path.segments().all(|s| representable(s, platform))
+    // Local names are reported in NFC. A server name in another form would look like two
+    // different files, one of them deleted.
+    path.segments()
+        .all(|s| representable(s, platform) && to_nfc(s) == s)
 }
 
 /// Server names are NFC; local names are compared in NFC.

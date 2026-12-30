@@ -137,6 +137,13 @@ fn stat_sync(root: &Path, path: &RelPath) -> Result<Option<LocalNode>> {
     Ok(Some(node(spelled(root, &full, path), &full, &metadata)))
 }
 
+fn vanished(error: &walkdir::Error) -> bool {
+    error.depth() > 0
+        && error
+            .io_error()
+            .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
 fn scan_sync(root: &Path) -> Result<Vec<LocalNode>> {
     let walk = walkdir::WalkDir::new(root)
         .min_depth(1)
@@ -145,16 +152,24 @@ fn scan_sync(root: &Path) -> Result<Vec<LocalNode>> {
         .filter_entry(|e| !(e.depth() == 1 && e.file_name() == TEMP_DIR));
     let mut nodes = Vec::new();
     for entry in walk {
-        // One unreadable folder makes the whole scan unknown (rule 1).
-        let entry = entry.map_err(|e| Error::internal(format!("scan failed: {e}")))?;
+        let entry = match entry {
+            Ok(entry) => entry,
+            // Removed while the scan ran.
+            Err(e) if vanished(&e) => continue,
+            // One unreadable folder makes the whole scan unknown (rule 1).
+            Err(e) => return Err(Error::internal(format!("scan failed: {e}"))),
+        };
         if entry.path_is_symlink() {
             continue;
         }
         let Some(path) = relative(root, entry.path()) else {
             continue;
         };
-        let metadata = fs::symlink_metadata(entry.path())
-            .map_err(|e| Error::internal(format!("scan failed: {e}")))?;
+        let metadata = match fs::symlink_metadata(entry.path()) {
+            Ok(metadata) => metadata,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(Error::internal(format!("scan failed: {e}"))),
+        };
         nodes.push(node(path, entry.path(), &metadata));
     }
     Ok(nodes)
