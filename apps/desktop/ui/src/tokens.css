@@ -1,0 +1,61 @@
+/* Exported from the design file "Better Cells · Desktop-App". Dark is the default. */
+:root {
+  color-scheme: dark;
+  --color-surface-default: #182229;
+  --color-surface-raised: #24333B;
+  --color-surface-navigation: #1E2C34;
+  --color-surface-selected: #134E6C;
+  --color-text-primary: #E7EFF3;
+  --color-text-muted: #A7BBC5;
+  --color-text-on-action: #14252F;
+  --color-action-primary: #90CBEA;
+  --color-action-hover: #AEDCF4;
+  --color-action-pressed: #6EAFD3;
+  --color-border-default: #35464E;
+  --color-border-interactive: #A7BBC5;
+  --color-accent-brand: #FF8D82;
+  --color-status-success: #86D7AE;
+  --color-status-success-surface: #223F3A;
+  --color-status-paused: #E7C77E;
+  --color-status-paused-surface: #403724;
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --font-caption-size: 12px;
+  --font-caption-line: 16px;
+  --font-body-size: 14px;
+  --font-body-line: 20px;
+  --font-title-size: 16px;
+  --font-title-line: 24px;
+  --font-heading-size: 24px;
+  --font-heading-line: 32px;
+  --font-display-size: 28px;
+  --font-display-line: 36px;
+  --radius-8: 8px;
+  --radius-16: 16px;
+  --radius-999: 999px;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --color-surface-default: #F8FAFC;
+  --color-surface-raised: #FFFFFF;
+  --color-surface-navigation: #F8FAFC;
+  --color-surface-selected: #E7EFF3;
+  --color-text-primary: #24343D;
+  --color-text-muted: #61727D;
+  --color-text-on-action: #FFFFFF;
+  --color-action-primary: #134E6C;
+  --color-action-hover: #134E6C;
+  --color-action-pressed: #134E6C;
+  --color-border-default: #DCE4E9;
+  --color-border-interactive: #61727D;
+  --color-accent-brand: #F44336;
+  --color-status-success: #237353;
+  --color-status-success-surface: #E9F6F1;
+  --color-status-paused: #24343D;
+  --color-status-paused-surface: #E7EFF3;
+}
